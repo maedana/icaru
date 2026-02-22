@@ -13,6 +13,7 @@ toml = "0.8"
 serde = { version = "1", features = ["derive"] }
 anyhow = "1"
 chrono-tz = "0.10.4"
+rrule = "0.14"
 home = "0.5.12"
 
 [dev-dependencies]

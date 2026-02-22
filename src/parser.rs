@@ -13,6 +13,7 @@ pub struct Event {
     pub summary: String,
     pub start: EventTime,
     pub calendar_name: String,
+    pub rrule: Option<String>,
 }
 
 impl Event {
@@ -66,14 +67,75 @@ pub fn parse_ics(content: &str, calendar_name: &str) -> Result<Vec<Event>> {
                 None => continue,
             };
 
+            let rrule = ev.property_value("RRULE").map(str::to_string);
+
             events.push(Event {
                 summary,
                 start,
                 calendar_name: calendar_name.to_string(),
+                rrule,
             });
         }
     }
     Ok(events)
+}
+
+pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
+    use rrule::RRuleSet;
+
+    let mut result = Vec::new();
+
+    for event in events {
+        let Some(ref rrule_str) = event.rrule.clone() else {
+            result.push(event);
+            continue;
+        };
+
+        let dtstart = match &event.start {
+            EventTime::AllDay(d) => {
+                format!("DTSTART;VALUE=DATE:{}\n", d.format("%Y%m%d"))
+            }
+            EventTime::DateTime(dt) => {
+                format!("DTSTART:{}\n", dt.naive_utc().format("%Y%m%dT%H%M%SZ"))
+            }
+        };
+
+        let rrule_input = format!("{}RRULE:{}", dtstart, rrule_str);
+
+        let rruleset: RRuleSet = match rrule_input.parse() {
+            Ok(r) => r,
+            Err(_) => {
+                result.push(event);
+                continue;
+            }
+        };
+
+        // Safety cap: ~10 years of daily events. Guards against infinite rules.
+        for dt in (&rruleset).into_iter().take(3_650) {
+            let occurrence_date = dt.date_naive();
+            if occurrence_date > to {
+                break;
+            }
+            if occurrence_date < from {
+                continue;
+            }
+            let new_start = match &event.start {
+                EventTime::AllDay(_) => EventTime::AllDay(occurrence_date),
+                EventTime::DateTime(_) => {
+                    let utc_tz: Tz = "UTC".parse().unwrap();
+                    EventTime::DateTime(utc_tz.from_utc_datetime(&dt.naive_utc()))
+                }
+            };
+            result.push(Event {
+                summary: event.summary.clone(),
+                start: new_start,
+                calendar_name: event.calendar_name.clone(),
+                rrule: None,
+            });
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -120,6 +182,20 @@ mod tests {
         )
     }
 
+    fn make_rrule_ics(dtstart: &str, rrule: &str, summary: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\r\n\
+             VERSION:2.0\r\n\
+             BEGIN:VEVENT\r\n\
+             DTSTART:{}\r\n\
+             RRULE:{}\r\n\
+             SUMMARY:{}\r\n\
+             END:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+            dtstart, rrule, summary
+        )
+    }
+
     #[test]
     fn test_parse_allday_event() {
         let ics = make_allday_ics("20260223", "終日イベント");
@@ -131,6 +207,7 @@ mod tests {
             EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 23).unwrap())
         );
         assert_eq!(events[0].calendar_name, "テスト");
+        assert_eq!(events[0].rrule, None);
     }
 
     #[test]
@@ -143,6 +220,7 @@ mod tests {
             events[0].start_date(),
             NaiveDate::from_ymd_opt(2026, 2, 23).unwrap()
         );
+        assert_eq!(events[0].rrule, None);
     }
 
     #[test]
@@ -160,6 +238,7 @@ mod tests {
         } else {
             panic!("expected DateTime");
         }
+        assert_eq!(events[0].rrule, None);
     }
 
     #[test]
@@ -191,5 +270,82 @@ mod tests {
         let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
         let events = parse_ics(ics, "空").unwrap();
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn test_parse_rrule_field() {
+        let ics = make_rrule_ics("20260216T090000Z", "FREQ=WEEKLY;BYDAY=MO", "週次MTG");
+        let events = parse_ics(&ics, "仕事").unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].rrule, Some("FREQ=WEEKLY;BYDAY=MO".to_string()));
+    }
+
+    #[test]
+    fn test_expand_non_recurring_unchanged() {
+        let event = Event {
+            summary: "会議".to_string(),
+            start: EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 18).unwrap()),
+            calendar_name: "仕事".to_string(),
+            rrule: None,
+        };
+        let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
+        let result = expand_recurring(vec![event.clone()], from, to);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0], event);
+    }
+
+    #[test]
+    fn test_expand_recurring_weekly() {
+        // 2026-02-09 (月曜) から毎週月曜のイベント
+        // 範囲 [2026-02-16, 2026-02-22] に月曜 2026-02-16 が含まれる → 1件
+        let event = Event {
+            summary: "週次MTG".to_string(),
+            start: EventTime::DateTime(
+                chrono_tz::UTC
+                    .from_utc_datetime(
+                        &NaiveDate::from_ymd_opt(2026, 2, 9)
+                            .unwrap()
+                            .and_hms_opt(9, 0, 0)
+                            .unwrap(),
+                    ),
+            ),
+            calendar_name: "仕事".to_string(),
+            rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
+        };
+        let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
+        let result = expand_recurring(vec![event], from, to);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].summary, "週次MTG");
+        assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 16).unwrap());
+        assert_eq!(result[0].rrule, None);
+    }
+
+    #[test]
+    fn test_expand_recurring_daily() {
+        // 2026-02-20 から毎日のイベント
+        // 範囲 [2026-02-20, 2026-02-22] → 3件
+        let event = Event {
+            summary: "デイリー".to_string(),
+            start: EventTime::DateTime(
+                chrono_tz::UTC
+                    .from_utc_datetime(
+                        &NaiveDate::from_ymd_opt(2026, 2, 20)
+                            .unwrap()
+                            .and_hms_opt(10, 0, 0)
+                            .unwrap(),
+                    ),
+            ),
+            calendar_name: "習慣".to_string(),
+            rrule: Some("FREQ=DAILY".to_string()),
+        };
+        let from = NaiveDate::from_ymd_opt(2026, 2, 20).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
+        let result = expand_recurring(vec![event], from, to);
+        assert_eq!(result.len(), 3);
+        assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 20).unwrap());
+        assert_eq!(result[1].start_date(), NaiveDate::from_ymd_opt(2026, 2, 21).unwrap());
+        assert_eq!(result[2].start_date(), NaiveDate::from_ymd_opt(2026, 2, 22).unwrap());
     }
 }

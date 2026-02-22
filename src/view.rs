@@ -61,6 +61,7 @@ mod tests {
             summary: summary.to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(y, m, d).unwrap()),
             calendar_name: cal.to_string(),
+            rrule: None,
         }
     }
 
@@ -83,6 +84,7 @@ mod tests {
             summary: summary.to_string(),
             start: EventTime::DateTime(dt),
             calendar_name: cal.to_string(),
+            rrule: None,
         }
     }
 

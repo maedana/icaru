@@ -107,6 +107,7 @@ fn run() -> Result<()> {
                 (today, today)
             };
 
+            let all_events = parser::expand_recurring(all_events, from, to);
             let filtered = view::filter_events(&all_events, from, to);
             if filtered.is_empty() {
                 println!("表示する予定はありません");
