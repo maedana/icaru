@@ -30,7 +30,7 @@ pub fn format_events(events: &[&Event]) -> String {
     use chrono::Datelike;
     use colored::Colorize;
 
-    let weekday_ja = ["月", "火", "水", "木", "金", "土", "日"];
+    let weekday_abbr = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let mut output = String::new();
     let mut current_date: Option<NaiveDate> = None;
 
@@ -44,12 +44,12 @@ pub fn format_events(events: &[&Event]) -> String {
             output.push_str(&format!(
                 "{} ({})\n",
                 date.format("%Y-%m-%d"),
-                weekday_ja[wd]
+                weekday_abbr[wd]
             ));
             current_date = Some(date);
         }
         let time_str = match &event.start {
-            EventTime::AllDay(_) => "  終日".to_string(),
+            EventTime::AllDay(_) => "  All day".to_string(),
             EventTime::DateTime(dt) => {
                 use chrono::Timelike;
                 let local_dt = dt.with_timezone(&chrono::Local);
@@ -165,8 +165,8 @@ mod tests {
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
         assert!(output.contains("2026-02-23"));
-        assert!(output.contains("月")); // Monday in Japanese (production output)
-        assert!(output.contains("終日")); // all-day label (production output)
+        assert!(output.contains("Mon"));
+        assert!(output.contains("All day"));
         assert!(output.contains("school"));
         assert!(output.contains("Holiday"));
     }

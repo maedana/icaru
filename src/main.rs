@@ -43,7 +43,7 @@ fn data_dir(dir_opt: &Option<PathBuf>) -> Result<PathBuf> {
     if let Some(d) = dir_opt {
         return Ok(d.clone());
     }
-    let home = home::home_dir().context("ホームディレクトリが取得できません")?;
+    let home = home::home_dir().context("could not determine home directory")?;
     Ok(home.join(".icaru"))
 }
 
@@ -59,13 +59,13 @@ fn run() -> Result<()> {
             for cal in &cfg.cals {
                 if let Some(url) = &cal.url {
                     let dest = data_dir.join(&cal.file);
-                    println!("同期中: {} → {}", cal.name, dest.display());
+                    println!("syncing: {} → {}", cal.name, dest.display());
                     pull::pull_calendar(&fetcher, url, &dest)
-                        .with_context(|| format!("{} の同期に失敗しました", cal.name))?;
+                        .with_context(|| format!("failed to sync {}", cal.name))?;
                     synced += 1;
                 }
             }
-            println!("{}件のカレンダーを同期しました", synced);
+            println!("synced {} calendar(s)", synced);
         }
         None => {
             let data_dir = data_dir(&cli.dir)?;
@@ -78,9 +78,9 @@ fn run() -> Result<()> {
                     continue;
                 }
                 let content = std::fs::read_to_string(&path)
-                    .with_context(|| format!("{} の読み込みに失敗しました", path.display()))?;
+                    .with_context(|| format!("failed to read {}", path.display()))?;
                 let events = parser::parse_ics(&content, &cal.name, &cal.color)
-                    .with_context(|| format!("{} のパースに失敗しました", cal.name))?;
+                    .with_context(|| format!("failed to parse {}", cal.name))?;
                 all_events.extend(events);
             }
 
@@ -110,7 +110,7 @@ fn run() -> Result<()> {
             let all_events = parser::expand_recurring(all_events, from, to);
             let filtered = view::filter_events(&all_events, from, to);
             if filtered.is_empty() {
-                println!("表示する予定はありません");
+                println!("No events to display");
             } else {
                 print!("{}", view::format_events(&filtered));
             }
@@ -121,7 +121,7 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("エラー: {:#}", e);
+        eprintln!("error: {:#}", e);
         std::process::exit(1);
     }
 }
