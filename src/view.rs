@@ -107,47 +107,47 @@ mod tests {
     #[test]
     fn test_filter_events_within_range() {
         let events = vec![
-            allday(2026, 2, 22, "過去", "テスト"),
-            allday(2026, 2, 23, "当日", "テスト"),
-            allday(2026, 2, 25, "範囲内", "テスト"),
-            allday(2026, 2, 28, "範囲外", "テスト"),
+            allday(2026, 2, 22, "past", "test"),
+            allday(2026, 2, 23, "today", "test"),
+            allday(2026, 2, 25, "in-range", "test"),
+            allday(2026, 2, 28, "out-of-range", "test"),
         ];
         let from = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 27).unwrap();
         let result = filter_events(&events, from, to);
         assert_eq!(result.len(), 2);
-        assert_eq!(result[0].summary, "当日");
-        assert_eq!(result[1].summary, "範囲内");
+        assert_eq!(result[0].summary, "today");
+        assert_eq!(result[1].summary, "in-range");
     }
 
     #[test]
     fn test_filter_events_sorted_by_time_within_day() {
         let events = vec![
-            datetime_jst(2026, 2, 23, 15, 0, "午後", "テスト"),
-            datetime_jst(2026, 2, 23, 9, 0, "午前", "テスト"),
-            datetime_jst(2026, 2, 23, 12, 0, "正午", "テスト"),
+            datetime_jst(2026, 2, 23, 15, 0, "afternoon", "test"),
+            datetime_jst(2026, 2, 23, 9, 0, "morning", "test"),
+            datetime_jst(2026, 2, 23, 12, 0, "noon", "test"),
         ];
         let from = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
         let result = filter_events(&events, from, to);
-        assert_eq!(result[0].summary, "午前");
-        assert_eq!(result[1].summary, "正午");
-        assert_eq!(result[2].summary, "午後");
+        assert_eq!(result[0].summary, "morning");
+        assert_eq!(result[1].summary, "noon");
+        assert_eq!(result[2].summary, "afternoon");
     }
 
     #[test]
     fn test_filter_events_sorted_by_date() {
         let events = vec![
-            allday(2026, 2, 25, "後", "テスト"),
-            allday(2026, 2, 23, "前", "テスト"),
-            allday(2026, 2, 24, "中", "テスト"),
+            allday(2026, 2, 25, "later", "test"),
+            allday(2026, 2, 23, "earlier", "test"),
+            allday(2026, 2, 24, "middle", "test"),
         ];
         let from = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 25).unwrap();
         let result = filter_events(&events, from, to);
-        assert_eq!(result[0].summary, "前");
-        assert_eq!(result[1].summary, "中");
-        assert_eq!(result[2].summary, "後");
+        assert_eq!(result[0].summary, "earlier");
+        assert_eq!(result[1].summary, "middle");
+        assert_eq!(result[2].summary, "later");
     }
 
     #[test]
@@ -161,32 +161,32 @@ mod tests {
 
     #[test]
     fn test_format_events_allday() {
-        let events = vec![allday(2026, 2, 23, "振替休日", "学校")];
+        let events = vec![allday(2026, 2, 23, "Holiday", "school")];
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
         assert!(output.contains("2026-02-23"));
-        assert!(output.contains("月"));
-        assert!(output.contains("終日"));
-        assert!(output.contains("学校"));
-        assert!(output.contains("振替休日"));
+        assert!(output.contains("月")); // Monday in Japanese (production output)
+        assert!(output.contains("終日")); // all-day label (production output)
+        assert!(output.contains("school"));
+        assert!(output.contains("Holiday"));
     }
 
     #[test]
     fn test_format_events_datetime() {
-        let events = vec![datetime_jst(2026, 2, 23, 9, 0, "週次MTG", "仕事")];
+        let events = vec![datetime_jst(2026, 2, 23, 9, 0, "Weekly MTG", "work")];
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
         assert!(output.contains("09:00"));
-        assert!(output.contains("仕事"));
-        assert!(output.contains("週次MTG"));
+        assert!(output.contains("work"));
+        assert!(output.contains("Weekly MTG"));
     }
 
     #[test]
     fn test_format_events_groups_by_date() {
         let events = vec![
-            allday(2026, 2, 23, "イベントA", "A"),
-            datetime_jst(2026, 2, 23, 15, 0, "イベントB", "B"),
-            allday(2026, 2, 24, "イベントC", "C"),
+            allday(2026, 2, 23, "Event A", "A"),
+            datetime_jst(2026, 2, 23, 15, 0, "Event B", "B"),
+            allday(2026, 2, 24, "Event C", "C"),
         ];
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
@@ -197,13 +197,13 @@ mod tests {
     #[test]
     fn test_format_events_calendar_color() {
         colored::control::set_override(true);
-        let mut event = allday(2026, 2, 23, "会議", "仕事");
+        let mut event = allday(2026, 2, 23, "meeting", "work");
         event.color = "blue".to_string();
         let refs: Vec<&Event> = vec![&event];
         let output = format_events(&refs);
         // ANSI escape code should be present when color is set
         assert!(output.contains("\x1b["));
-        assert!(output.contains("仕事"));
+        assert!(output.contains("work"));
         colored::control::set_override(false);
     }
 }

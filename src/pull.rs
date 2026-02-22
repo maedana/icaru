@@ -57,7 +57,7 @@ mod tests {
         VERSION:2.0\r\n\
         BEGIN:VEVENT\r\n\
         DTSTART:20260223\r\n\
-        SUMMARY:テスト\r\n\
+        SUMMARY:Test event\r\n\
         END:VEVENT\r\n\
         END:VCALENDAR\r\n";
 

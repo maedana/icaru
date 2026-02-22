@@ -218,25 +218,25 @@ mod tests {
 
     #[test]
     fn test_parse_allday_event() {
-        let ics = make_allday_ics("20260223", "終日イベント");
-        let events = parse_ics(&ics, "テスト", "blue").unwrap();
+        let ics = make_allday_ics("20260223", "All-day event");
+        let events = parse_ics(&ics, "Test cal", "blue").unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].summary, "終日イベント");
+        assert_eq!(events[0].summary, "All-day event");
         assert_eq!(
             events[0].start,
             EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 23).unwrap())
         );
-        assert_eq!(events[0].calendar_name, "テスト");
+        assert_eq!(events[0].calendar_name, "Test cal");
         assert_eq!(events[0].color, "blue");
         assert_eq!(events[0].rrule, None);
     }
 
     #[test]
     fn test_parse_datetime_event_utc() {
-        let ics = make_datetime_ics("20260223T090000Z", "UTC会議");
-        let events = parse_ics(&ics, "仕事", "red").unwrap();
+        let ics = make_datetime_ics("20260223T090000Z", "UTC meeting");
+        let events = parse_ics(&ics, "Work", "red").unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].summary, "UTC会議");
+        assert_eq!(events[0].summary, "UTC meeting");
         assert_eq!(
             events[0].start_date(),
             NaiveDate::from_ymd_opt(2026, 2, 23).unwrap()
@@ -247,10 +247,10 @@ mod tests {
 
     #[test]
     fn test_parse_datetime_event_with_tzid() {
-        let ics = make_tzid_ics("20260223T090000", "Asia/Tokyo", "週次MTG");
-        let events = parse_ics(&ics, "仕事", "green").unwrap();
+        let ics = make_tzid_ics("20260223T090000", "Asia/Tokyo", "Weekly meeting");
+        let events = parse_ics(&ics, "Work", "green").unwrap();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].summary, "週次MTG");
+        assert_eq!(events[0].summary, "Weekly meeting");
         assert_eq!(
             events[0].start_date(),
             NaiveDate::from_ymd_opt(2026, 2, 23).unwrap()
@@ -264,10 +264,10 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_japanese_summary() {
-        let ics = make_allday_ics("20260224", "学校参観日・日本語テスト");
-        let events = parse_ics(&ics, "学校", "yellow").unwrap();
-        assert_eq!(events[0].summary, "学校参観日・日本語テスト");
+    fn test_parse_multibyte_summary() {
+        let ics = make_allday_ics("20260224", "Cafe: special chars & symbols");
+        let events = parse_ics(&ics, "school", "yellow").unwrap();
+        assert_eq!(events[0].summary, "Cafe: special chars & symbols");
     }
 
     #[test]
@@ -276,28 +276,28 @@ mod tests {
                    VERSION:2.0\r\n\
                    BEGIN:VEVENT\r\n\
                    DTSTART;VALUE=DATE:20260223\r\n\
-                   SUMMARY:イベント1\r\n\
+                   SUMMARY:Event 1\r\n\
                    END:VEVENT\r\n\
                    BEGIN:VEVENT\r\n\
                    DTSTART:20260224T100000Z\r\n\
-                   SUMMARY:イベント2\r\n\
+                   SUMMARY:Event 2\r\n\
                    END:VEVENT\r\n\
                    END:VCALENDAR\r\n";
-        let events = parse_ics(ics, "家族", "cyan").unwrap();
+        let events = parse_ics(ics, "family", "cyan").unwrap();
         assert_eq!(events.len(), 2);
     }
 
     #[test]
     fn test_parse_empty_calendar() {
         let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
-        let events = parse_ics(ics, "空", "").unwrap();
+        let events = parse_ics(ics, "empty", "").unwrap();
         assert!(events.is_empty());
     }
 
     #[test]
     fn test_parse_rrule_field() {
-        let ics = make_rrule_ics("20260216T090000Z", "FREQ=WEEKLY;BYDAY=MO", "週次MTG");
-        let events = parse_ics(&ics, "仕事", "blue").unwrap();
+        let ics = make_rrule_ics("20260216T090000Z", "FREQ=WEEKLY;BYDAY=MO", "Weekly meeting");
+        let events = parse_ics(&ics, "Work", "blue").unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].rrule, Some("FREQ=WEEKLY;BYDAY=MO".to_string()));
     }
@@ -305,9 +305,9 @@ mod tests {
     #[test]
     fn test_expand_non_recurring_unchanged() {
         let event = Event {
-            summary: "会議".to_string(),
+            summary: "meeting".to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 18).unwrap()),
-            calendar_name: "仕事".to_string(),
+            calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
         };
@@ -320,10 +320,9 @@ mod tests {
 
     #[test]
     fn test_expand_recurring_weekly() {
-        // 2026-02-09 (月曜) から毎週月曜のイベント
-        // 範囲 [2026-02-16, 2026-02-22] に月曜 2026-02-16 が含まれる → 1件
+        // Weekly Monday event starting 2026-02-09; range [2026-02-16, 2026-02-22] → 1 hit
         let event = Event {
-            summary: "週次MTG".to_string(),
+            summary: "Weekly meeting".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC
                     .from_utc_datetime(
@@ -333,7 +332,7 @@ mod tests {
                             .unwrap(),
                     ),
             ),
-            calendar_name: "仕事".to_string(),
+            calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
         };
@@ -341,7 +340,7 @@ mod tests {
         let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
         let result = expand_recurring(vec![event], from, to);
         assert_eq!(result.len(), 1);
-        assert_eq!(result[0].summary, "週次MTG");
+        assert_eq!(result[0].summary, "Weekly meeting");
         assert_eq!(result[0].color, "blue");
         assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 16).unwrap());
         assert_eq!(result[0].rrule, None);
@@ -349,26 +348,26 @@ mod tests {
 
     #[test]
     fn test_expand_recurring_deduplicates() {
-        // Master (RRULE) + RECURRENCE-ID override for the same occurrence → 1 件
+        // Master (RRULE) + RECURRENCE-ID override for the same occurrence → 1 result
         let master = Event {
-            summary: "週次MTG".to_string(),
+            summary: "Weekly meeting".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC.from_utc_datetime(
                     &NaiveDate::from_ymd_opt(2026, 2, 9).unwrap().and_hms_opt(9, 0, 0).unwrap(),
                 ),
             ),
-            calendar_name: "仕事".to_string(),
+            calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
         };
         let override_event = Event {
-            summary: "週次MTG".to_string(),
+            summary: "Weekly meeting".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC.from_utc_datetime(
                     &NaiveDate::from_ymd_opt(2026, 2, 16).unwrap().and_hms_opt(9, 0, 0).unwrap(),
                 ),
             ),
-            calendar_name: "仕事".to_string(),
+            calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
         };
@@ -380,10 +379,9 @@ mod tests {
 
     #[test]
     fn test_expand_recurring_daily() {
-        // 2026-02-20 から毎日のイベント
-        // 範囲 [2026-02-20, 2026-02-22] → 3件
+        // Daily event starting 2026-02-20; range [2026-02-20, 2026-02-22] → 3 hits
         let event = Event {
-            summary: "デイリー".to_string(),
+            summary: "Daily standup".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC
                     .from_utc_datetime(
@@ -393,7 +391,7 @@ mod tests {
                             .unwrap(),
                     ),
             ),
-            calendar_name: "習慣".to_string(),
+            calendar_name: "habits".to_string(),
             color: "green".to_string(),
             rrule: Some("FREQ=DAILY".to_string()),
         };

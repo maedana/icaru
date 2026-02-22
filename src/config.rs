@@ -42,20 +42,20 @@ mod tests {
             r#"
 [[cal]]
 file = "work.ics"
-name = "仕事"
+name = "Work"
 color = "blue"
 url = "https://example.com/work.ics"
 
 [[cal]]
 file = "family.ics"
-name = "家族"
+name = "Family"
 color = "green"
 "#,
         );
         let config = load_config(dir.path()).unwrap();
         assert_eq!(config.cals.len(), 2);
         assert_eq!(config.cals[0].file, "work.ics");
-        assert_eq!(config.cals[0].name, "仕事");
+        assert_eq!(config.cals[0].name, "Work");
         assert_eq!(config.cals[0].color, "blue");
         assert_eq!(
             config.cals[0].url,
