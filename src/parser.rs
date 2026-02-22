@@ -20,7 +20,7 @@ impl Event {
     pub fn start_date(&self) -> NaiveDate {
         match &self.start {
             EventTime::AllDay(d) => *d,
-            EventTime::DateTime(dt) => dt.date_naive(),
+            EventTime::DateTime(dt) => dt.with_timezone(&chrono::Local).date_naive(),
         }
     }
 }

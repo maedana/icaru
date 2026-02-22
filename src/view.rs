@@ -39,7 +39,8 @@ pub fn format_events(events: &[&Event]) -> String {
             EventTime::AllDay(_) => "  終日".to_string(),
             EventTime::DateTime(dt) => {
                 use chrono::Timelike;
-                format!("  {:02}:{:02}", dt.hour(), dt.minute())
+                let local_dt = dt.with_timezone(&chrono::Local);
+                format!("  {:02}:{:02}", local_dt.hour(), local_dt.minute())
             }
         };
         output.push_str(&format!(
