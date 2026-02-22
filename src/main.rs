@@ -79,7 +79,7 @@ fn run() -> Result<()> {
                 }
                 let content = std::fs::read_to_string(&path)
                     .with_context(|| format!("{} の読み込みに失敗しました", path.display()))?;
-                let events = parser::parse_ics(&content, &cal.name)
+                let events = parser::parse_ics(&content, &cal.name, &cal.color)
                     .with_context(|| format!("{} のパースに失敗しました", cal.name))?;
                 all_events.extend(events);
             }

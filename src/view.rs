@@ -16,6 +16,7 @@ pub fn filter_events(events: &[Event], from: NaiveDate, to: NaiveDate) -> Vec<&E
 pub fn format_events(events: &[&Event]) -> String {
     use crate::parser::EventTime;
     use chrono::Datelike;
+    use colored::Colorize;
 
     let weekday_ja = ["月", "火", "水", "木", "金", "土", "日"];
     let mut output = String::new();
@@ -43,10 +44,10 @@ pub fn format_events(events: &[&Event]) -> String {
                 format!("  {:02}:{:02}", local_dt.hour(), local_dt.minute())
             }
         };
-        output.push_str(&format!(
-            "{}   [{}]  {}\n",
-            time_str, event.calendar_name, event.summary
-        ));
+        let cal_label = format!("[{}]", event.calendar_name)
+            .color(event.color.as_str())
+            .to_string();
+        output.push_str(&format!("{}   {}  {}\n", time_str, cal_label, event.summary));
     }
     output
 }
@@ -62,6 +63,7 @@ mod tests {
             summary: summary.to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(y, m, d).unwrap()),
             calendar_name: cal.to_string(),
+            color: "".to_string(),
             rrule: None,
         }
     }
@@ -85,6 +87,7 @@ mod tests {
             summary: summary.to_string(),
             start: EventTime::DateTime(dt),
             calendar_name: cal.to_string(),
+            color: "".to_string(),
             rrule: None,
         }
     }
@@ -137,7 +140,7 @@ mod tests {
         assert!(output.contains("2026-02-23"));
         assert!(output.contains("月"));
         assert!(output.contains("終日"));
-        assert!(output.contains("[学校]"));
+        assert!(output.contains("学校"));
         assert!(output.contains("振替休日"));
     }
 
@@ -147,7 +150,7 @@ mod tests {
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
         assert!(output.contains("09:00"));
-        assert!(output.contains("[仕事]"));
+        assert!(output.contains("仕事"));
         assert!(output.contains("週次MTG"));
     }
 
@@ -162,5 +165,18 @@ mod tests {
         let output = format_events(&refs);
         assert_eq!(output.matches("2026-02-23").count(), 1);
         assert_eq!(output.matches("2026-02-24").count(), 1);
+    }
+
+    #[test]
+    fn test_format_events_calendar_color() {
+        colored::control::set_override(true);
+        let mut event = allday(2026, 2, 23, "会議", "仕事");
+        event.color = "blue".to_string();
+        let refs: Vec<&Event> = vec![&event];
+        let output = format_events(&refs);
+        // ANSI escape code should be present when color is set
+        assert!(output.contains("\x1b["));
+        assert!(output.contains("仕事"));
+        colored::control::set_override(false);
     }
 }

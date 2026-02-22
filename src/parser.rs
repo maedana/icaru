@@ -13,6 +13,7 @@ pub struct Event {
     pub summary: String,
     pub start: EventTime,
     pub calendar_name: String,
+    pub color: String,
     pub rrule: Option<String>,
 }
 
@@ -25,7 +26,7 @@ impl Event {
     }
 }
 
-pub fn parse_ics(content: &str, calendar_name: &str) -> Result<Vec<Event>> {
+pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<Event>> {
     use icalendar::{Calendar, CalendarComponent, Component, DatePerhapsTime};
     let calendar: Calendar = content.parse().map_err(|e| anyhow::anyhow!("{}", e))?;
 
@@ -73,6 +74,7 @@ pub fn parse_ics(content: &str, calendar_name: &str) -> Result<Vec<Event>> {
                 summary,
                 start,
                 calendar_name: calendar_name.to_string(),
+                color: color.to_string(),
                 rrule,
             });
         }
@@ -130,6 +132,7 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
                 summary: event.summary.clone(),
                 start: new_start,
                 calendar_name: event.calendar_name.clone(),
+                color: event.color.clone(),
                 rrule: None,
             });
         }
@@ -199,7 +202,7 @@ mod tests {
     #[test]
     fn test_parse_allday_event() {
         let ics = make_allday_ics("20260223", "終日イベント");
-        let events = parse_ics(&ics, "テスト").unwrap();
+        let events = parse_ics(&ics, "テスト", "blue").unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].summary, "終日イベント");
         assert_eq!(
@@ -207,26 +210,28 @@ mod tests {
             EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 23).unwrap())
         );
         assert_eq!(events[0].calendar_name, "テスト");
+        assert_eq!(events[0].color, "blue");
         assert_eq!(events[0].rrule, None);
     }
 
     #[test]
     fn test_parse_datetime_event_utc() {
         let ics = make_datetime_ics("20260223T090000Z", "UTC会議");
-        let events = parse_ics(&ics, "仕事").unwrap();
+        let events = parse_ics(&ics, "仕事", "red").unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].summary, "UTC会議");
         assert_eq!(
             events[0].start_date(),
             NaiveDate::from_ymd_opt(2026, 2, 23).unwrap()
         );
+        assert_eq!(events[0].color, "red");
         assert_eq!(events[0].rrule, None);
     }
 
     #[test]
     fn test_parse_datetime_event_with_tzid() {
         let ics = make_tzid_ics("20260223T090000", "Asia/Tokyo", "週次MTG");
-        let events = parse_ics(&ics, "仕事").unwrap();
+        let events = parse_ics(&ics, "仕事", "green").unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].summary, "週次MTG");
         assert_eq!(
@@ -244,7 +249,7 @@ mod tests {
     #[test]
     fn test_parse_japanese_summary() {
         let ics = make_allday_ics("20260224", "学校参観日・日本語テスト");
-        let events = parse_ics(&ics, "学校").unwrap();
+        let events = parse_ics(&ics, "学校", "yellow").unwrap();
         assert_eq!(events[0].summary, "学校参観日・日本語テスト");
     }
 
@@ -261,21 +266,21 @@ mod tests {
                    SUMMARY:イベント2\r\n\
                    END:VEVENT\r\n\
                    END:VCALENDAR\r\n";
-        let events = parse_ics(ics, "家族").unwrap();
+        let events = parse_ics(ics, "家族", "cyan").unwrap();
         assert_eq!(events.len(), 2);
     }
 
     #[test]
     fn test_parse_empty_calendar() {
         let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
-        let events = parse_ics(ics, "空").unwrap();
+        let events = parse_ics(ics, "空", "").unwrap();
         assert!(events.is_empty());
     }
 
     #[test]
     fn test_parse_rrule_field() {
         let ics = make_rrule_ics("20260216T090000Z", "FREQ=WEEKLY;BYDAY=MO", "週次MTG");
-        let events = parse_ics(&ics, "仕事").unwrap();
+        let events = parse_ics(&ics, "仕事", "blue").unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].rrule, Some("FREQ=WEEKLY;BYDAY=MO".to_string()));
     }
@@ -286,6 +291,7 @@ mod tests {
             summary: "会議".to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 18).unwrap()),
             calendar_name: "仕事".to_string(),
+            color: "blue".to_string(),
             rrule: None,
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
@@ -311,6 +317,7 @@ mod tests {
                     ),
             ),
             calendar_name: "仕事".to_string(),
+            color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
@@ -318,6 +325,7 @@ mod tests {
         let result = expand_recurring(vec![event], from, to);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].summary, "週次MTG");
+        assert_eq!(result[0].color, "blue");
         assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 16).unwrap());
         assert_eq!(result[0].rrule, None);
     }
@@ -338,6 +346,7 @@ mod tests {
                     ),
             ),
             calendar_name: "習慣".to_string(),
+            color: "green".to_string(),
             rrule: Some("FREQ=DAILY".to_string()),
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 20).unwrap();
