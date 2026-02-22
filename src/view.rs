@@ -9,7 +9,19 @@ pub fn filter_events(events: &[Event], from: NaiveDate, to: NaiveDate) -> Vec<&E
             d >= from && d <= to
         })
         .collect();
-    filtered.sort_by_key(|e| e.start_date());
+    filtered.sort_by_key(|e| {
+        use crate::parser::EventTime;
+        use chrono::Timelike;
+        let date = e.start_date();
+        let mins = match &e.start {
+            EventTime::AllDay(_) => i32::MIN,
+            EventTime::DateTime(dt) => {
+                let local = dt.with_timezone(&chrono::Local);
+                local.hour() as i32 * 60 + local.minute() as i32
+            }
+        };
+        (date, mins)
+    });
     filtered
 }
 
@@ -106,6 +118,21 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].summary, "当日");
         assert_eq!(result[1].summary, "範囲内");
+    }
+
+    #[test]
+    fn test_filter_events_sorted_by_time_within_day() {
+        let events = vec![
+            datetime_jst(2026, 2, 23, 15, 0, "午後", "テスト"),
+            datetime_jst(2026, 2, 23, 9, 0, "午前", "テスト"),
+            datetime_jst(2026, 2, 23, 12, 0, "正午", "テスト"),
+        ];
+        let from = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
+        let result = filter_events(&events, from, to);
+        assert_eq!(result[0].summary, "午前");
+        assert_eq!(result[1].summary, "正午");
+        assert_eq!(result[2].summary, "午後");
     }
 
     #[test]

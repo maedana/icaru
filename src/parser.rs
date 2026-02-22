@@ -138,6 +138,23 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
         }
     }
 
+    // Deduplicate by (calendar_name, summary, local_date, local_hour, local_minute).
+    // This removes duplicates that arise when an RRULE master event and a
+    // RECURRENCE-ID override instance both expand to the same occurrence.
+    let mut seen = std::collections::HashSet::new();
+    result.retain(|e| {
+        use chrono::Timelike;
+        let date = e.start_date();
+        let time_key = match &e.start {
+            EventTime::AllDay(_) => (-1i32, -1i32),
+            EventTime::DateTime(dt) => {
+                let local = dt.with_timezone(&chrono::Local);
+                (local.hour() as i32, local.minute() as i32)
+            }
+        };
+        seen.insert((e.calendar_name.clone(), e.summary.clone(), date, time_key))
+    });
+
     result
 }
 
@@ -328,6 +345,37 @@ mod tests {
         assert_eq!(result[0].color, "blue");
         assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 16).unwrap());
         assert_eq!(result[0].rrule, None);
+    }
+
+    #[test]
+    fn test_expand_recurring_deduplicates() {
+        // Master (RRULE) + RECURRENCE-ID override for the same occurrence → 1 件
+        let master = Event {
+            summary: "週次MTG".to_string(),
+            start: EventTime::DateTime(
+                chrono_tz::UTC.from_utc_datetime(
+                    &NaiveDate::from_ymd_opt(2026, 2, 9).unwrap().and_hms_opt(9, 0, 0).unwrap(),
+                ),
+            ),
+            calendar_name: "仕事".to_string(),
+            color: "blue".to_string(),
+            rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
+        };
+        let override_event = Event {
+            summary: "週次MTG".to_string(),
+            start: EventTime::DateTime(
+                chrono_tz::UTC.from_utc_datetime(
+                    &NaiveDate::from_ymd_opt(2026, 2, 16).unwrap().and_hms_opt(9, 0, 0).unwrap(),
+                ),
+            ),
+            calendar_name: "仕事".to_string(),
+            color: "blue".to_string(),
+            rrule: None,
+        };
+        let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
+        let result = expand_recurring(vec![master, override_event], from, to);
+        assert_eq!(result.len(), 1);
     }
 
     #[test]
