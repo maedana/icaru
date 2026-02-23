@@ -2,7 +2,9 @@
 name = "icaru"
 version = "0.1.0"
 edition = "2024"
+description = "A command-line iCal calendar viewer and syncer"
 license = "MIT"
+repository = "https://github.com/maedana/icaru"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
