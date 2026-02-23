@@ -69,7 +69,10 @@ fn run() -> Result<()> {
         }
         None => {
             let data_dir = data_dir(&cli.dir)?;
-            let cfg = config::load_config(&data_dir).unwrap_or(config::Config { cals: vec![] });
+            let cfg = config::load_config(&data_dir).unwrap_or_else(|e| {
+                eprintln!("warning: could not load config: {:#}", e);
+                config::Config { cals: vec![] }
+            });
 
             let mut all_events: Vec<parser::Event> = Vec::new();
             for cal in &cfg.cals {
@@ -102,6 +105,9 @@ fn run() -> Result<()> {
                 let end = next_month.pred_opt().unwrap();
                 (first_day, end)
             } else if let Some(d) = cli.days {
+                if d == 0 {
+                    anyhow::bail!("--days must be at least 1");
+                }
                 (today, today + chrono::Duration::days(d as i64 - 1))
             } else {
                 (today, today)

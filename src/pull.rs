@@ -9,9 +9,10 @@ pub struct UreqFetcher;
 
 impl Fetcher for UreqFetcher {
     fn fetch(&self, url: &str) -> Result<String> {
-        let body = ureq::get(url)
-            .call()?
-            .into_string()?;
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(30))
+            .build();
+        let body = agent.get(url).call()?.into_string()?;
         Ok(body)
     }
 }
@@ -25,23 +26,22 @@ pub fn pull_calendar(fetcher: &dyn Fetcher, url: &str, dest: &Path) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
     struct MockFetcher {
-        response: RefCell<Option<String>>,
+        response: String,
     }
 
     impl MockFetcher {
         fn new(response: &str) -> Self {
             MockFetcher {
-                response: RefCell::new(Some(response.to_string())),
+                response: response.to_string(),
             }
         }
     }
 
     impl Fetcher for MockFetcher {
         fn fetch(&self, _url: &str) -> Result<String> {
-            Ok(self.response.borrow().clone().unwrap_or_default())
+            Ok(self.response.clone())
         }
     }
 

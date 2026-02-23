@@ -15,6 +15,7 @@ pub struct Event {
     pub calendar_name: String,
     pub color: String,
     pub rrule: Option<String>,
+    pub uid: Option<String>,
 }
 
 impl Event {
@@ -41,11 +42,12 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
                     use icalendar::CalendarDateTime;
                     match dt {
                         CalendarDateTime::Floating(naive) => {
-                            let tz: Tz = "Asia/Tokyo".parse().unwrap();
-                            let aware = tz
+                            let local_dt = chrono::Local
                                 .from_local_datetime(&naive)
                                 .single()
-                                .ok_or_else(|| anyhow::anyhow!("ambiguous datetime"))?;
+                                .ok_or_else(|| anyhow::anyhow!("ambiguous datetime in local timezone"))?;
+                            let utc_tz: Tz = "UTC".parse().unwrap();
+                            let aware = utc_tz.from_utc_datetime(&local_dt.naive_utc());
                             EventTime::DateTime(aware)
                         }
                         CalendarDateTime::Utc(utc) => {
@@ -54,9 +56,10 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
                             EventTime::DateTime(aware)
                         }
                         CalendarDateTime::WithTimezone { date_time, tzid } => {
-                            let tz: Tz = tzid
-                                .parse()
-                                .unwrap_or_else(|_| "Asia/Tokyo".parse().unwrap());
+                            let tz: Tz = tzid.parse().unwrap_or_else(|_| {
+                                eprintln!("warning: unknown timezone '{}', falling back to UTC", tzid);
+                                "UTC".parse().unwrap()
+                            });
                             let aware = tz
                                 .from_local_datetime(&date_time)
                                 .single()
@@ -69,6 +72,7 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
             };
 
             let rrule = ev.property_value("RRULE").map(str::to_string);
+            let uid = ev.property_value("UID").map(str::to_string);
 
             events.push(Event {
                 summary,
@@ -76,6 +80,7 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
                 calendar_name: calendar_name.to_string(),
                 color: color.to_string(),
                 rrule,
+                uid,
             });
         }
     }
@@ -88,7 +93,7 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
     let mut result = Vec::new();
 
     for event in events {
-        let Some(ref rrule_str) = event.rrule.clone() else {
+        let Some(ref rrule_str) = event.rrule else {
             result.push(event);
             continue;
         };
@@ -134,6 +139,7 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
                 calendar_name: event.calendar_name.clone(),
                 color: event.color.clone(),
                 rrule: None,
+                uid: event.uid.clone(),
             });
         }
     }
@@ -152,7 +158,8 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
                 (local.hour() as i32, local.minute() as i32)
             }
         };
-        seen.insert((e.calendar_name.clone(), e.summary.clone(), date, time_key))
+        let identity = e.uid.as_deref().unwrap_or(&e.summary);
+        seen.insert((e.calendar_name.clone(), identity.to_string(), date, time_key))
     });
 
     result
@@ -310,6 +317,7 @@ mod tests {
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
+            uid: None,
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
@@ -335,6 +343,7 @@ mod tests {
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
+            uid: None,
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
@@ -359,6 +368,7 @@ mod tests {
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
+            uid: None,
         };
         let override_event = Event {
             summary: "Weekly meeting".to_string(),
@@ -370,6 +380,7 @@ mod tests {
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
+            uid: None,
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
@@ -394,6 +405,7 @@ mod tests {
             calendar_name: "habits".to_string(),
             color: "green".to_string(),
             rrule: Some("FREQ=DAILY".to_string()),
+            uid: None,
         };
         let from = NaiveDate::from_ymd_opt(2026, 2, 20).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();

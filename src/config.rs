@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -18,7 +18,8 @@ pub struct Config {
 
 pub fn load_config(dir: &Path) -> Result<Config> {
     let path = dir.join("config.toml");
-    let content = std::fs::read_to_string(&path)?;
+    let content = std::fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
     let config: Config = toml::from_str(&content)?;
     Ok(config)
 }

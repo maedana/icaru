@@ -77,6 +77,7 @@ mod tests {
             calendar_name: cal.to_string(),
             color: "".to_string(),
             rrule: None,
+            uid: None,
         }
     }
 
@@ -101,6 +102,7 @@ mod tests {
             calendar_name: cal.to_string(),
             color: "".to_string(),
             rrule: None,
+            uid: None,
         }
     }
 
