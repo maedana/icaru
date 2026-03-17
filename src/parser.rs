@@ -41,12 +41,12 @@ fn date_perhaps_time_to_event_time(
                     .from_local_datetime(&naive)
                     .single()
                     .ok_or_else(|| anyhow::anyhow!("ambiguous datetime in local timezone"))?;
-                let utc_tz: Tz = "UTC".parse().unwrap();
+                let utc_tz = chrono_tz::UTC;
                 let aware = utc_tz.from_utc_datetime(&local_dt.naive_utc());
                 Ok(EventTime::DateTime(aware))
             }
             CalendarDateTime::Utc(utc) => {
-                let tz: Tz = "UTC".parse().unwrap();
+                let tz: Tz = chrono_tz::UTC;
                 let aware = tz.from_utc_datetime(&utc.naive_utc());
                 Ok(EventTime::DateTime(aware))
             }
@@ -56,7 +56,7 @@ fn date_perhaps_time_to_event_time(
                         "warning: unknown timezone '{}', falling back to UTC",
                         tzid
                     );
-                    "UTC".parse().unwrap()
+                    chrono_tz::UTC
                 });
                 let aware = tz
                     .from_local_datetime(&date_time)
@@ -78,19 +78,19 @@ fn parse_datetime_str(s: &str, tzid: Option<&str>) -> Option<EventTime> {
     if s.ends_with('Z') {
         // UTC datetime: YYYYMMDDTHHMMSSz
         let naive = chrono::NaiveDateTime::parse_from_str(s, "%Y%m%dT%H%M%SZ").ok()?;
-        let tz: Tz = "UTC".parse().unwrap();
+        let tz: Tz = chrono_tz::UTC;
         return Some(EventTime::DateTime(tz.from_utc_datetime(&naive)));
     }
     // Local datetime with TZID
     let naive = chrono::NaiveDateTime::parse_from_str(s, "%Y%m%dT%H%M%S").ok()?;
     let tz: Tz = tzid
         .and_then(|t| t.parse().ok())
-        .unwrap_or_else(|| "UTC".parse().unwrap());
+        .unwrap_or(chrono_tz::UTC);
     let aware = tz.from_local_datetime(&naive).single()?;
     Some(EventTime::DateTime(aware))
 }
 
-fn parse_exdates(props: Option<&Vec<icalendar::Property>>) -> Vec<EventTime> {
+fn parse_exdates(props: Option<&[icalendar::Property]>) -> Vec<EventTime> {
     let Some(props) = props else {
         return vec![];
     };
@@ -124,7 +124,8 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
             let rrule = ev.property_value("RRULE").map(str::to_string);
             let uid = ev.property_value("UID").map(str::to_string);
 
-            let exdates = parse_exdates(ev.multi_properties().get("EXDATE"));
+            let exdates =
+                parse_exdates(ev.multi_properties().get("EXDATE").map(|v| v.as_slice()));
 
             let recurrence_id = ev
                 .get_recurrence_id()
@@ -143,16 +144,6 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
         }
     }
     Ok(events)
-}
-
-fn event_times_match(a: &EventTime, b: &EventTime) -> bool {
-    match (a, b) {
-        (EventTime::AllDay(d1), EventTime::AllDay(d2)) => d1 == d2,
-        (EventTime::DateTime(dt1), EventTime::DateTime(dt2)) => {
-            dt1.naive_utc() == dt2.naive_utc()
-        }
-        _ => false,
-    }
 }
 
 pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
@@ -198,6 +189,19 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
             }
         };
 
+        // Pre-compute the exclusion list for this event's RECURRENCE-ID overrides
+        let rid_exclusions = event.uid.as_ref().and_then(|uid| {
+            let key = (event.calendar_name.as_str(), uid.as_str());
+            // Look up using references to avoid cloning
+            recurrence_id_exclusions.iter().find_map(|((cn, u), v)| {
+                if cn == key.0 && u == key.1 {
+                    Some(v)
+                } else {
+                    None
+                }
+            })
+        });
+
         // Safety cap: ~10 years of daily events. Guards against infinite rules.
         for dt in (&rruleset).into_iter().take(3_650) {
             let occurrence_date = dt.date_naive();
@@ -210,30 +214,20 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
             let new_start = match &event.start {
                 EventTime::AllDay(_) => EventTime::AllDay(occurrence_date),
                 EventTime::DateTime(_) => {
-                    let utc_tz: Tz = "UTC".parse().unwrap();
-                    EventTime::DateTime(utc_tz.from_utc_datetime(&dt.naive_utc()))
+                    EventTime::DateTime(chrono_tz::UTC.from_utc_datetime(&dt.naive_utc()))
                 }
             };
 
             // Skip occurrences that match an EXDATE
-            if event
-                .exdates
-                .iter()
-                .any(|ex| event_times_match(ex, &new_start))
-            {
+            if event.exdates.iter().any(|ex| ex == &new_start) {
                 continue;
             }
 
             // Skip occurrences that are overridden by a RECURRENCE-ID
-            if let Some(ref uid) = event.uid {
-                let key = (event.calendar_name.clone(), uid.clone());
-                if let Some(exclusions) = recurrence_id_exclusions.get(&key)
-                    && exclusions
-                        .iter()
-                        .any(|ex| event_times_match(ex, &new_start))
-                {
-                    continue;
-                }
+            if let Some(exclusions) = rid_exclusions
+                && exclusions.iter().any(|ex| ex == &new_start)
+            {
+                continue;
             }
 
             result.push(Event {
