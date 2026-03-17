@@ -78,6 +78,8 @@ mod tests {
             color: "".to_string(),
             rrule: None,
             uid: None,
+            recurrence_id: None,
+            exdates: vec![],
         }
     }
 
@@ -103,6 +105,8 @@ mod tests {
             color: "".to_string(),
             rrule: None,
             uid: None,
+            recurrence_id: None,
+            exdates: vec![],
         }
     }
 
