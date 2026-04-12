@@ -12,6 +12,7 @@ pub enum EventTime {
 pub struct Event {
     pub summary: String,
     pub start: EventTime,
+    pub end: Option<EventTime>,
     pub calendar_name: String,
     pub color: String,
     pub rrule: Option<String>,
@@ -29,9 +30,7 @@ impl Event {
     }
 }
 
-fn date_perhaps_time_to_event_time(
-    dpt: icalendar::DatePerhapsTime,
-) -> Result<EventTime> {
+fn date_perhaps_time_to_event_time(dpt: icalendar::DatePerhapsTime) -> Result<EventTime> {
     use icalendar::CalendarDateTime;
     match dpt {
         icalendar::DatePerhapsTime::Date(nd) => Ok(EventTime::AllDay(nd)),
@@ -52,10 +51,7 @@ fn date_perhaps_time_to_event_time(
             }
             CalendarDateTime::WithTimezone { date_time, tzid } => {
                 let tz: Tz = tzid.parse().unwrap_or_else(|_| {
-                    eprintln!(
-                        "warning: unknown timezone '{}', falling back to UTC",
-                        tzid
-                    );
+                    eprintln!("warning: unknown timezone '{}', falling back to UTC", tzid);
                     chrono_tz::UTC
                 });
                 let aware = tz
@@ -83,9 +79,7 @@ fn parse_datetime_str(s: &str, tzid: Option<&str>) -> Option<EventTime> {
     }
     // Local datetime with TZID
     let naive = chrono::NaiveDateTime::parse_from_str(s, "%Y%m%dT%H%M%S").ok()?;
-    let tz: Tz = tzid
-        .and_then(|t| t.parse().ok())
-        .unwrap_or(chrono_tz::UTC);
+    let tz: Tz = tzid.and_then(|t| t.parse().ok()).unwrap_or(chrono_tz::UTC);
     let aware = tz.from_local_datetime(&naive).single()?;
     Some(EventTime::DateTime(aware))
 }
@@ -121,11 +115,14 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
                 None => continue,
             };
 
+            let end = ev
+                .get_end()
+                .and_then(|dpt| date_perhaps_time_to_event_time(dpt).ok());
+
             let rrule = ev.property_value("RRULE").map(str::to_string);
             let uid = ev.property_value("UID").map(str::to_string);
 
-            let exdates =
-                parse_exdates(ev.multi_properties().get("EXDATE").map(|v| v.as_slice()));
+            let exdates = parse_exdates(ev.multi_properties().get("EXDATE").map(|v| v.as_slice()));
 
             let recurrence_id = ev
                 .get_recurrence_id()
@@ -134,6 +131,7 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
             events.push(Event {
                 summary,
                 start,
+                end,
                 calendar_name: calendar_name.to_string(),
                 color: color.to_string(),
                 rrule,
@@ -189,6 +187,18 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
             }
         };
 
+        // Pre-compute the duration between start and end so each occurrence
+        // can reconstruct its own end time by adding the offset to new_start.
+        // Mismatched variants (e.g. AllDay start + DateTime end) degrade to None.
+        let duration_secs: Option<i64> = match (&event.start, &event.end) {
+            (EventTime::DateTime(s), Some(EventTime::DateTime(e))) => Some((*e - *s).num_seconds()),
+            _ => None,
+        };
+        let duration_days: Option<i64> = match (&event.start, &event.end) {
+            (EventTime::AllDay(s), Some(EventTime::AllDay(e))) => Some((*e - *s).num_days()),
+            _ => None,
+        };
+
         // Pre-compute the exclusion list for this event's RECURRENCE-ID overrides
         let rid_exclusions = event.uid.as_ref().and_then(|uid| {
             let key = (event.calendar_name.as_str(), uid.as_str());
@@ -218,6 +228,14 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
                 }
             };
 
+            let new_end = match &new_start {
+                EventTime::DateTime(s) => duration_secs
+                    .map(|secs| EventTime::DateTime(*s + chrono::Duration::seconds(secs))),
+                EventTime::AllDay(d) => {
+                    duration_days.map(|days| EventTime::AllDay(*d + chrono::Duration::days(days)))
+                }
+            };
+
             // Skip occurrences that match an EXDATE
             if event.exdates.iter().any(|ex| ex == &new_start) {
                 continue;
@@ -233,6 +251,7 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
             result.push(Event {
                 summary: event.summary.clone(),
                 start: new_start,
+                end: new_end,
                 calendar_name: event.calendar_name.clone(),
                 color: event.color.clone(),
                 rrule: None,
@@ -258,7 +277,12 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
             }
         };
         let identity = e.uid.as_deref().unwrap_or(&e.summary);
-        seen.insert((e.calendar_name.clone(), identity.to_string(), date, time_key))
+        seen.insert((
+            e.calendar_name.clone(),
+            identity.to_string(),
+            date,
+            time_key,
+        ))
     });
 
     result
@@ -413,6 +437,7 @@ mod tests {
         let event = Event {
             summary: "meeting".to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 2, 18).unwrap()),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
@@ -433,14 +458,14 @@ mod tests {
         let event = Event {
             summary: "Weekly meeting".to_string(),
             start: EventTime::DateTime(
-                chrono_tz::UTC
-                    .from_utc_datetime(
-                        &NaiveDate::from_ymd_opt(2026, 2, 9)
-                            .unwrap()
-                            .and_hms_opt(9, 0, 0)
-                            .unwrap(),
-                    ),
+                chrono_tz::UTC.from_utc_datetime(
+                    &NaiveDate::from_ymd_opt(2026, 2, 9)
+                        .unwrap()
+                        .and_hms_opt(9, 0, 0)
+                        .unwrap(),
+                ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
@@ -454,7 +479,10 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].summary, "Weekly meeting");
         assert_eq!(result[0].color, "blue");
-        assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 16).unwrap());
+        assert_eq!(
+            result[0].start_date(),
+            NaiveDate::from_ymd_opt(2026, 2, 16).unwrap()
+        );
         assert_eq!(result[0].rrule, None);
     }
 
@@ -465,9 +493,13 @@ mod tests {
             summary: "Weekly meeting".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC.from_utc_datetime(
-                    &NaiveDate::from_ymd_opt(2026, 2, 9).unwrap().and_hms_opt(9, 0, 0).unwrap(),
+                    &NaiveDate::from_ymd_opt(2026, 2, 9)
+                        .unwrap()
+                        .and_hms_opt(9, 0, 0)
+                        .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
@@ -479,9 +511,13 @@ mod tests {
             summary: "Weekly meeting".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC.from_utc_datetime(
-                    &NaiveDate::from_ymd_opt(2026, 2, 16).unwrap().and_hms_opt(9, 0, 0).unwrap(),
+                    &NaiveDate::from_ymd_opt(2026, 2, 16)
+                        .unwrap()
+                        .and_hms_opt(9, 0, 0)
+                        .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
@@ -501,14 +537,14 @@ mod tests {
         let event = Event {
             summary: "Daily standup".to_string(),
             start: EventTime::DateTime(
-                chrono_tz::UTC
-                    .from_utc_datetime(
-                        &NaiveDate::from_ymd_opt(2026, 2, 20)
-                            .unwrap()
-                            .and_hms_opt(10, 0, 0)
-                            .unwrap(),
-                    ),
+                chrono_tz::UTC.from_utc_datetime(
+                    &NaiveDate::from_ymd_opt(2026, 2, 20)
+                        .unwrap()
+                        .and_hms_opt(10, 0, 0)
+                        .unwrap(),
+                ),
             ),
+            end: None,
             calendar_name: "habits".to_string(),
             color: "green".to_string(),
             rrule: Some("FREQ=DAILY".to_string()),
@@ -520,9 +556,18 @@ mod tests {
         let to = NaiveDate::from_ymd_opt(2026, 2, 22).unwrap();
         let result = expand_recurring(vec![event], from, to);
         assert_eq!(result.len(), 3);
-        assert_eq!(result[0].start_date(), NaiveDate::from_ymd_opt(2026, 2, 20).unwrap());
-        assert_eq!(result[1].start_date(), NaiveDate::from_ymd_opt(2026, 2, 21).unwrap());
-        assert_eq!(result[2].start_date(), NaiveDate::from_ymd_opt(2026, 2, 22).unwrap());
+        assert_eq!(
+            result[0].start_date(),
+            NaiveDate::from_ymd_opt(2026, 2, 20).unwrap()
+        );
+        assert_eq!(
+            result[1].start_date(),
+            NaiveDate::from_ymd_opt(2026, 2, 21).unwrap()
+        );
+        assert_eq!(
+            result[2].start_date(),
+            NaiveDate::from_ymd_opt(2026, 2, 22).unwrap()
+        );
     }
 
     #[test]
@@ -541,7 +586,13 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].exdates.len(), 1);
         if let EventTime::DateTime(dt) = &events[0].exdates[0] {
-            assert_eq!(dt.naive_utc(), NaiveDate::from_ymd_opt(2026, 3, 18).unwrap().and_hms_opt(6, 0, 0).unwrap());
+            assert_eq!(
+                dt.naive_utc(),
+                NaiveDate::from_ymd_opt(2026, 3, 18)
+                    .unwrap()
+                    .and_hms_opt(6, 0, 0)
+                    .unwrap()
+            );
         } else {
             panic!("expected DateTime exdate");
         }
@@ -582,7 +633,10 @@ mod tests {
                    END:VCALENDAR\r\n";
         let events = parse_ics(ics, "Work", "blue").unwrap();
         assert_eq!(events[0].exdates.len(), 1);
-        assert_eq!(events[0].exdates[0], EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 3, 18).unwrap()));
+        assert_eq!(
+            events[0].exdates[0],
+            EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 3, 18).unwrap())
+        );
     }
 
     #[test]
@@ -608,9 +662,13 @@ mod tests {
             summary: "Daily".to_string(),
             start: EventTime::DateTime(
                 chrono_tz::UTC.from_utc_datetime(
-                    &NaiveDate::from_ymd_opt(2026, 3, 16).unwrap().and_hms_opt(6, 0, 0).unwrap(),
+                    &NaiveDate::from_ymd_opt(2026, 3, 16)
+                        .unwrap()
+                        .and_hms_opt(6, 0, 0)
+                        .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=DAILY;COUNT=5".to_string()),
@@ -618,7 +676,10 @@ mod tests {
             recurrence_id: None,
             exdates: vec![EventTime::DateTime(
                 chrono_tz::UTC.from_utc_datetime(
-                    &NaiveDate::from_ymd_opt(2026, 3, 18).unwrap().and_hms_opt(6, 0, 0).unwrap(),
+                    &NaiveDate::from_ymd_opt(2026, 3, 18)
+                        .unwrap()
+                        .and_hms_opt(6, 0, 0)
+                        .unwrap(),
                 ),
             )],
         };
@@ -635,12 +696,15 @@ mod tests {
         let event = Event {
             summary: "Daily".to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 3, 16).unwrap()),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=DAILY;COUNT=5".to_string()),
             uid: Some("exdate-allday-expand".to_string()),
             recurrence_id: None,
-            exdates: vec![EventTime::AllDay(NaiveDate::from_ymd_opt(2026, 3, 18).unwrap())],
+            exdates: vec![EventTime::AllDay(
+                NaiveDate::from_ymd_opt(2026, 3, 18).unwrap(),
+            )],
         };
         let from = NaiveDate::from_ymd_opt(2026, 3, 16).unwrap();
         let to = NaiveDate::from_ymd_opt(2026, 3, 20).unwrap();
@@ -665,6 +729,7 @@ mod tests {
                         .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=WEEKLY;BYDAY=WE".to_string()),
@@ -682,6 +747,7 @@ mod tests {
                         .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
@@ -726,6 +792,7 @@ mod tests {
                         .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: Some("FREQ=DAILY;COUNT=5".to_string()),
@@ -750,6 +817,7 @@ mod tests {
                         .unwrap(),
                 ),
             ),
+            end: None,
             calendar_name: "Work".to_string(),
             color: "blue".to_string(),
             rrule: None,
@@ -793,7 +861,13 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert!(events[0].recurrence_id.is_some());
         if let Some(EventTime::DateTime(dt)) = &events[0].recurrence_id {
-            assert_eq!(dt.naive_utc(), NaiveDate::from_ymd_opt(2026, 3, 18).unwrap().and_hms_opt(6, 0, 0).unwrap());
+            assert_eq!(
+                dt.naive_utc(),
+                NaiveDate::from_ymd_opt(2026, 3, 18)
+                    .unwrap()
+                    .and_hms_opt(6, 0, 0)
+                    .unwrap()
+            );
         } else {
             panic!("expected DateTime recurrence_id");
         }
@@ -816,6 +890,102 @@ mod tests {
             assert_eq!(dt.hour(), 15);
         } else {
             panic!("expected DateTime recurrence_id");
+        }
+    }
+
+    #[test]
+    fn test_parse_dtend_utc() {
+        let ics = "BEGIN:VCALENDAR\r\n\
+                   VERSION:2.0\r\n\
+                   BEGIN:VEVENT\r\n\
+                   DTSTART:20260223T090000Z\r\n\
+                   DTEND:20260223T100000Z\r\n\
+                   SUMMARY:Meeting\r\n\
+                   END:VEVENT\r\n\
+                   END:VCALENDAR\r\n";
+        let events = parse_ics(ics, "Work", "blue").unwrap();
+        assert_eq!(events.len(), 1);
+        match &events[0].end {
+            Some(EventTime::DateTime(dt)) => {
+                assert_eq!(
+                    dt.naive_utc(),
+                    NaiveDate::from_ymd_opt(2026, 2, 23)
+                        .unwrap()
+                        .and_hms_opt(10, 0, 0)
+                        .unwrap()
+                );
+            }
+            other => panic!("expected DateTime end, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_parse_dtend_with_tzid() {
+        use chrono::Timelike;
+        let ics = "BEGIN:VCALENDAR\r\n\
+                   VERSION:2.0\r\n\
+                   BEGIN:VEVENT\r\n\
+                   DTSTART;TZID=Asia/Tokyo:20260223T090000\r\n\
+                   DTEND;TZID=Asia/Tokyo:20260223T103000\r\n\
+                   SUMMARY:Meeting\r\n\
+                   END:VEVENT\r\n\
+                   END:VCALENDAR\r\n";
+        let events = parse_ics(ics, "Work", "blue").unwrap();
+        match &events[0].end {
+            Some(EventTime::DateTime(dt)) => {
+                assert_eq!(dt.hour(), 10);
+                assert_eq!(dt.minute(), 30);
+            }
+            other => panic!("expected DateTime end, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_parse_missing_dtend_is_none() {
+        let ics = make_datetime_ics("20260223T090000Z", "No end");
+        let events = parse_ics(&ics, "Work", "blue").unwrap();
+        assert_eq!(events[0].end, None);
+    }
+
+    #[test]
+    fn test_expand_recurring_preserves_duration() {
+        // Weekly Monday meeting, 1-hour duration. Expand over a 3-week range
+        // and confirm each occurrence has end = start + 1 hour.
+        let event = Event {
+            summary: "Weekly meeting".to_string(),
+            start: EventTime::DateTime(
+                chrono_tz::UTC.from_utc_datetime(
+                    &NaiveDate::from_ymd_opt(2026, 2, 9)
+                        .unwrap()
+                        .and_hms_opt(9, 0, 0)
+                        .unwrap(),
+                ),
+            ),
+            end: Some(EventTime::DateTime(
+                chrono_tz::UTC.from_utc_datetime(
+                    &NaiveDate::from_ymd_opt(2026, 2, 9)
+                        .unwrap()
+                        .and_hms_opt(10, 0, 0)
+                        .unwrap(),
+                ),
+            )),
+            calendar_name: "Work".to_string(),
+            color: "blue".to_string(),
+            rrule: Some("FREQ=WEEKLY;BYDAY=MO".to_string()),
+            uid: None,
+            recurrence_id: None,
+            exdates: vec![],
+        };
+        let from = NaiveDate::from_ymd_opt(2026, 2, 16).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 3, 2).unwrap();
+        let result = expand_recurring(vec![event], from, to);
+        assert_eq!(result.len(), 3);
+        for ev in &result {
+            let (s, e) = match (&ev.start, &ev.end) {
+                (EventTime::DateTime(s), Some(EventTime::DateTime(e))) => (*s, *e),
+                _ => panic!("expected DateTime start and end"),
+            };
+            assert_eq!((e - s).num_seconds(), 3600);
         }
     }
 }

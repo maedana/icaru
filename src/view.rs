@@ -48,9 +48,21 @@ pub fn format_events(events: &[&Event]) -> String {
             ));
             current_date = Some(date);
         }
-        let time_str = match &event.start {
-            EventTime::AllDay(_) => "  All day".to_string(),
-            EventTime::DateTime(dt) => {
+        let time_str = match (&event.start, &event.end) {
+            (EventTime::AllDay(_), _) => "  All day".to_string(),
+            (EventTime::DateTime(start_dt), Some(EventTime::DateTime(end_dt))) => {
+                use chrono::Timelike;
+                let s = start_dt.with_timezone(&chrono::Local);
+                let e = end_dt.with_timezone(&chrono::Local);
+                format!(
+                    "  {:02}:{:02}-{:02}:{:02}",
+                    s.hour(),
+                    s.minute(),
+                    e.hour(),
+                    e.minute()
+                )
+            }
+            (EventTime::DateTime(dt), _) => {
                 use chrono::Timelike;
                 let local_dt = dt.with_timezone(&chrono::Local);
                 format!("  {:02}:{:02}", local_dt.hour(), local_dt.minute())
@@ -59,7 +71,10 @@ pub fn format_events(events: &[&Event]) -> String {
         let cal_label = format!("[{}]", event.calendar_name)
             .color(event.color.as_str())
             .to_string();
-        output.push_str(&format!("{}   {}  {}\n", time_str, cal_label, event.summary));
+        output.push_str(&format!(
+            "{}   {}  {}\n",
+            time_str, cal_label, event.summary
+        ));
     }
     output
 }
@@ -74,6 +89,7 @@ mod tests {
         Event {
             summary: summary.to_string(),
             start: EventTime::AllDay(NaiveDate::from_ymd_opt(y, m, d).unwrap()),
+            end: None,
             calendar_name: cal.to_string(),
             color: "".to_string(),
             rrule: None,
@@ -83,24 +99,14 @@ mod tests {
         }
     }
 
-    fn datetime_jst(
-        y: i32,
-        m: u32,
-        d: u32,
-        h: u32,
-        min: u32,
-        summary: &str,
-        cal: &str,
-    ) -> Event {
+    fn datetime_jst(y: i32, m: u32, d: u32, h: u32, min: u32, summary: &str, cal: &str) -> Event {
         use chrono::TimeZone;
         let tz: chrono_tz::Tz = "Asia/Tokyo".parse().unwrap();
-        let dt = tz
-            .with_ymd_and_hms(y, m, d, h, min, 0)
-            .single()
-            .unwrap();
+        let dt = tz.with_ymd_and_hms(y, m, d, h, min, 0).single().unwrap();
         Event {
             summary: summary.to_string(),
             start: EventTime::DateTime(dt),
+            end: None,
             calendar_name: cal.to_string(),
             color: "".to_string(),
             rrule: None,
@@ -211,5 +217,56 @@ mod tests {
         assert!(output.contains("\x1b["));
         assert!(output.contains("work"));
         colored::control::set_override(false);
+    }
+
+    fn datetime_jst_range(
+        date: (i32, u32, u32),
+        start_hm: (u32, u32),
+        end_hm: (u32, u32),
+        summary: &str,
+        cal: &str,
+    ) -> Event {
+        use chrono::TimeZone;
+        let tz: chrono_tz::Tz = "Asia/Tokyo".parse().unwrap();
+        let start = tz
+            .with_ymd_and_hms(date.0, date.1, date.2, start_hm.0, start_hm.1, 0)
+            .single()
+            .unwrap();
+        let end = tz
+            .with_ymd_and_hms(date.0, date.1, date.2, end_hm.0, end_hm.1, 0)
+            .single()
+            .unwrap();
+        Event {
+            summary: summary.to_string(),
+            start: EventTime::DateTime(start),
+            end: Some(EventTime::DateTime(end)),
+            calendar_name: cal.to_string(),
+            color: "".to_string(),
+            rrule: None,
+            uid: None,
+            recurrence_id: None,
+            exdates: vec![],
+        }
+    }
+
+    #[test]
+    fn test_format_events_datetime_with_end() {
+        let event = datetime_jst_range((2026, 2, 23), (9, 0), (10, 30), "MTG", "work");
+        let refs: Vec<&Event> = [&event].to_vec();
+        let output = format_events(&refs);
+        assert!(
+            output.contains("09:00-10:30"),
+            "expected 09:00-10:30 in output, got: {}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_format_events_datetime_without_end() {
+        let event = datetime_jst(2026, 2, 23, 9, 0, "MTG", "work");
+        let refs: Vec<&Event> = [&event].to_vec();
+        let output = format_events(&refs);
+        assert!(output.contains("09:00"));
+        assert!(!output.contains("09:00-"));
     }
 }
