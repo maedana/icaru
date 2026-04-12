@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-04-12
+
+### Added
+
+- Date-selection subcommands: `today`, `yesterday`, `tomorrow`, `date YYYY-MM-DD`, `this-week`, `next-week`, `last-week`, `this-month`, `next-month`, `last-month`, `days N`
+- Running `icaru` with no arguments shows today's events
+
+### Changed
+
+- **Breaking**: Replaced `--week`, `--month`, `--days` flags with the subcommands above
+- **Breaking**: `--dir` is now a global option usable with any subcommand; the `pull` subcommand no longer accepts its own `--dir`
+
 ## [0.1.1] - 2026-03-18
 
 ### Fixed
