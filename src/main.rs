@@ -1,42 +1,52 @@
 mod config;
 mod parser;
 mod pull;
+mod range;
 mod view;
 
 use anyhow::{Context, Result};
+use chrono::NaiveDate;
 use clap::{Parser, Subcommand};
+use range::RangeKind;
 use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(name = "icaru", about = "iCal calendar viewer/syncer")]
 struct Cli {
     /// Data directory (defaults to ~/.icaru/)
-    #[arg(short = 'd', long)]
+    #[arg(short = 'd', long, global = true)]
     dir: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Option<Commands>,
-
-    /// Show events for the current week (Monday–Sunday)
-    #[arg(long, conflicts_with_all = ["month", "days"])]
-    week: bool,
-
-    /// Show events for the current month
-    #[arg(long, conflicts_with_all = ["week", "days"])]
-    month: bool,
-
-    /// Show events for the next N days starting from today
-    #[arg(long, conflicts_with_all = ["week", "month"])]
-    days: Option<u32>,
 }
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Show today's events (default)
+    Today,
+    /// Show yesterday's events
+    Yesterday,
+    /// Show tomorrow's events
+    Tomorrow,
+    /// Show events for a specific date (YYYY-MM-DD)
+    Date { date: NaiveDate },
+    /// Show events for the current week (Monday–Sunday)
+    ThisWeek,
+    /// Show events for next week
+    NextWeek,
+    /// Show events for last week
+    LastWeek,
+    /// Show events for the current month
+    ThisMonth,
+    /// Show events for next month
+    NextMonth,
+    /// Show events for last month
+    LastMonth,
+    /// Show events for the next N days starting from today
+    Days { n: u32 },
     /// Sync calendars from Google Calendar
-    Pull {
-        #[arg(short = 'd', long)]
-        dir: Option<PathBuf>,
-    },
+    Pull,
 }
 
 fn data_dir(dir_opt: &Option<PathBuf>) -> Result<PathBuf> {
@@ -49,80 +59,74 @@ fn data_dir(dir_opt: &Option<PathBuf>) -> Result<PathBuf> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    let command = cli.command.unwrap_or(Commands::Today);
 
-    match &cli.command {
-        Some(Commands::Pull { dir }) => {
-            let data_dir = data_dir(dir)?;
-            let cfg = config::load_config(&data_dir)?;
-            let fetcher = pull::UreqFetcher;
-            let mut synced = 0;
-            for cal in &cfg.cals {
-                if let Some(url) = &cal.url {
-                    let dest = data_dir.join(&cal.file);
-                    println!("syncing: {} → {}", cal.name, dest.display());
-                    pull::pull_calendar(&fetcher, url, &dest)
-                        .with_context(|| format!("failed to sync {}", cal.name))?;
-                    synced += 1;
-                }
-            }
-            println!("synced {} calendar(s)", synced);
-        }
-        None => {
-            let data_dir = data_dir(&cli.dir)?;
-            let cfg = config::load_config(&data_dir).unwrap_or_else(|e| {
-                eprintln!("warning: could not load config: {:#}", e);
-                config::Config { cals: vec![] }
-            });
-
-            let mut all_events: Vec<parser::Event> = Vec::new();
-            for cal in &cfg.cals {
-                let path = data_dir.join(&cal.file);
-                if !path.exists() {
-                    continue;
-                }
-                let content = std::fs::read_to_string(&path)
-                    .with_context(|| format!("failed to read {}", path.display()))?;
-                let events = parser::parse_ics(&content, &cal.name, &cal.color)
-                    .with_context(|| format!("failed to parse {}", cal.name))?;
-                all_events.extend(events);
-            }
-
-            let today = chrono::Local::now().date_naive();
-            let (from, to) = if cli.week {
-                use chrono::Datelike;
-                let days_from_monday = today.weekday().num_days_from_monday() as i64;
-                let monday = today - chrono::Duration::days(days_from_monday);
-                let sunday = monday + chrono::Duration::days(6);
-                (monday, sunday)
-            } else if cli.month {
-                use chrono::{Datelike, NaiveDate};
-                let first_day = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
-                let next_month = if today.month() == 12 {
-                    NaiveDate::from_ymd_opt(today.year() + 1, 1, 1).unwrap()
-                } else {
-                    NaiveDate::from_ymd_opt(today.year(), today.month() + 1, 1).unwrap()
-                };
-                let end = next_month.pred_opt().unwrap();
-                (first_day, end)
-            } else if let Some(d) = cli.days {
-                if d == 0 {
-                    anyhow::bail!("--days must be at least 1");
-                }
-                (today, today + chrono::Duration::days(d as i64 - 1))
-            } else {
-                (today, today)
-            };
-
-            let all_events = parser::expand_recurring(all_events, from, to);
-            let filtered = view::filter_events(&all_events, from, to);
-            if filtered.is_empty() {
-                println!("No events to display");
-            } else {
-                print!("{}", view::format_events(&filtered));
+    if let Commands::Pull = command {
+        let data_dir = data_dir(&cli.dir)?;
+        let cfg = config::load_config(&data_dir)?;
+        let fetcher = pull::UreqFetcher;
+        let mut synced = 0;
+        for cal in &cfg.cals {
+            if let Some(url) = &cal.url {
+                let dest = data_dir.join(&cal.file);
+                println!("syncing: {} → {}", cal.name, dest.display());
+                pull::pull_calendar(&fetcher, url, &dest)
+                    .with_context(|| format!("failed to sync {}", cal.name))?;
+                synced += 1;
             }
         }
+        println!("synced {} calendar(s)", synced);
+        return Ok(());
+    }
+
+    let today = chrono::Local::now().date_naive();
+    let kind = command_to_range_kind(&command, today);
+    let (from, to) = range::compute_range(kind, today)?;
+
+    let data_dir = data_dir(&cli.dir)?;
+    let cfg = config::load_config(&data_dir).unwrap_or_else(|e| {
+        eprintln!("warning: could not load config: {:#}", e);
+        config::Config { cals: vec![] }
+    });
+
+    let mut all_events: Vec<parser::Event> = Vec::new();
+    for cal in &cfg.cals {
+        let path = data_dir.join(&cal.file);
+        if !path.exists() {
+            continue;
+        }
+        let content = std::fs::read_to_string(&path)
+            .with_context(|| format!("failed to read {}", path.display()))?;
+        let events = parser::parse_ics(&content, &cal.name, &cal.color)
+            .with_context(|| format!("failed to parse {}", cal.name))?;
+        all_events.extend(events);
+    }
+
+    let all_events = parser::expand_recurring(all_events, from, to);
+    let filtered = view::filter_events(&all_events, from, to);
+    if filtered.is_empty() {
+        println!("No events to display");
+    } else {
+        print!("{}", view::format_events(&filtered));
     }
     Ok(())
+}
+
+fn command_to_range_kind(command: &Commands, today: NaiveDate) -> RangeKind {
+    match command {
+        Commands::Today => RangeKind::Single(today),
+        Commands::Yesterday => RangeKind::Single(today - chrono::Duration::days(1)),
+        Commands::Tomorrow => RangeKind::Single(today + chrono::Duration::days(1)),
+        Commands::Date { date } => RangeKind::Single(*date),
+        Commands::ThisWeek => RangeKind::ThisWeek,
+        Commands::NextWeek => RangeKind::NextWeek,
+        Commands::LastWeek => RangeKind::LastWeek,
+        Commands::ThisMonth => RangeKind::ThisMonth,
+        Commands::NextMonth => RangeKind::NextMonth,
+        Commands::LastMonth => RangeKind::LastMonth,
+        Commands::Days { n } => RangeKind::Days(*n),
+        Commands::Pull => unreachable!("Pull handled earlier"),
+    }
 }
 
 fn main() {

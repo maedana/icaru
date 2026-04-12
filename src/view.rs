@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn test_format_events_allday() {
-        let events = vec![allday(2026, 2, 23, "Holiday", "school")];
+        let events = [allday(2026, 2, 23, "Holiday", "school")];
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
         assert!(output.contains("2026-02-23"));
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn test_format_events_datetime() {
-        let events = vec![datetime_jst(2026, 2, 23, 9, 0, "Weekly MTG", "work")];
+        let events = [datetime_jst(2026, 2, 23, 9, 0, "Weekly MTG", "work")];
         let refs: Vec<&Event> = events.iter().collect();
         let output = format_events(&refs);
         assert!(output.contains("09:00"));
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn test_format_events_groups_by_date() {
-        let events = vec![
+        let events = [
             allday(2026, 2, 23, "Event A", "A"),
             datetime_jst(2026, 2, 23, 15, 0, "Event B", "B"),
             allday(2026, 2, 24, "Event C", "C"),
