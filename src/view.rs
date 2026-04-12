@@ -27,7 +27,7 @@ pub fn filter_events(events: &[Event], from: NaiveDate, to: NaiveDate) -> Vec<&E
 
 pub fn format_events(events: &[&Event]) -> String {
     use crate::parser::EventTime;
-    use chrono::Datelike;
+    use chrono::{Datelike, Timelike};
     use colored::Colorize;
 
     let weekday_abbr = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -51,7 +51,6 @@ pub fn format_events(events: &[&Event]) -> String {
         let time_str = match (&event.start, &event.end) {
             (EventTime::AllDay(_), _) => "  All day".to_string(),
             (EventTime::DateTime(start_dt), Some(EventTime::DateTime(end_dt))) => {
-                use chrono::Timelike;
                 let s = start_dt.with_timezone(&chrono::Local);
                 let e = end_dt.with_timezone(&chrono::Local);
                 format!(
@@ -63,7 +62,6 @@ pub fn format_events(events: &[&Event]) -> String {
                 )
             }
             (EventTime::DateTime(dt), _) => {
-                use chrono::Timelike;
                 let local_dt = dt.with_timezone(&chrono::Local);
                 format!("  {:02}:{:02}", local_dt.hour(), local_dt.minute())
             }
@@ -252,7 +250,7 @@ mod tests {
     #[test]
     fn test_format_events_datetime_with_end() {
         let event = datetime_jst_range((2026, 2, 23), (9, 0), (10, 30), "MTG", "work");
-        let refs: Vec<&Event> = [&event].to_vec();
+        let refs: Vec<&Event> = vec![&event];
         let output = format_events(&refs);
         assert!(
             output.contains("09:00-10:30"),
@@ -264,7 +262,7 @@ mod tests {
     #[test]
     fn test_format_events_datetime_without_end() {
         let event = datetime_jst(2026, 2, 23, 9, 0, "MTG", "work");
-        let refs: Vec<&Event> = [&event].to_vec();
+        let refs: Vec<&Event> = vec![&event];
         let output = format_events(&refs);
         assert!(output.contains("09:00"));
         assert!(!output.contains("09:00-"));

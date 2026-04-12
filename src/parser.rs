@@ -144,6 +144,11 @@ pub fn parse_ics(content: &str, calendar_name: &str, color: &str) -> Result<Vec<
     Ok(events)
 }
 
+enum Duration {
+    Seconds(i64),
+    Days(i64),
+}
+
 pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
     use rrule::RRuleSet;
     use std::collections::HashMap;
@@ -187,15 +192,15 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
             }
         };
 
-        // Pre-compute the duration between start and end so each occurrence
-        // can reconstruct its own end time by adding the offset to new_start.
-        // Mismatched variants (e.g. AllDay start + DateTime end) degrade to None.
-        let duration_secs: Option<i64> = match (&event.start, &event.end) {
-            (EventTime::DateTime(s), Some(EventTime::DateTime(e))) => Some((*e - *s).num_seconds()),
-            _ => None,
-        };
-        let duration_days: Option<i64> = match (&event.start, &event.end) {
-            (EventTime::AllDay(s), Some(EventTime::AllDay(e))) => Some((*e - *s).num_days()),
+        // Mismatched start/end variants (e.g. AllDay + DateTime) collapse to None
+        // so the occurrence simply loses its end time instead of propagating garbage.
+        let duration: Option<Duration> = match (&event.start, &event.end) {
+            (EventTime::DateTime(s), Some(EventTime::DateTime(e))) => {
+                Some(Duration::Seconds((*e - *s).num_seconds()))
+            }
+            (EventTime::AllDay(s), Some(EventTime::AllDay(e))) => {
+                Some(Duration::Days((*e - *s).num_days()))
+            }
             _ => None,
         };
 
@@ -228,12 +233,14 @@ pub fn expand_recurring(events: Vec<Event>, from: NaiveDate, to: NaiveDate) -> V
                 }
             };
 
-            let new_end = match &new_start {
-                EventTime::DateTime(s) => duration_secs
-                    .map(|secs| EventTime::DateTime(*s + chrono::Duration::seconds(secs))),
-                EventTime::AllDay(d) => {
-                    duration_days.map(|days| EventTime::AllDay(*d + chrono::Duration::days(days)))
+            let new_end = match (&duration, &new_start) {
+                (Some(Duration::Seconds(secs)), EventTime::DateTime(s)) => {
+                    Some(EventTime::DateTime(*s + chrono::Duration::seconds(*secs)))
                 }
+                (Some(Duration::Days(days)), EventTime::AllDay(d)) => {
+                    Some(EventTime::AllDay(*d + chrono::Duration::days(*days)))
+                }
+                _ => None,
             };
 
             // Skip occurrences that match an EXDATE
