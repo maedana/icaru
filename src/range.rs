@@ -2,7 +2,10 @@ use anyhow::{Result, bail};
 use chrono::{Datelike, Duration, Months, NaiveDate};
 
 pub enum RangeKind {
-    Single(NaiveDate),
+    Today,
+    Yesterday,
+    Tomorrow,
+    Date(NaiveDate),
     ThisWeek,
     NextWeek,
     LastWeek,
@@ -14,7 +17,16 @@ pub enum RangeKind {
 
 pub fn compute_range(kind: RangeKind, today: NaiveDate) -> Result<(NaiveDate, NaiveDate)> {
     match kind {
-        RangeKind::Single(date) => Ok((date, date)),
+        RangeKind::Today => Ok((today, today)),
+        RangeKind::Yesterday => {
+            let d = today - Duration::days(1);
+            Ok((d, d))
+        }
+        RangeKind::Tomorrow => {
+            let d = today + Duration::days(1);
+            Ok((d, d))
+        }
+        RangeKind::Date(date) => Ok((date, date)),
         RangeKind::ThisWeek => Ok(week_bounds(today)),
         RangeKind::NextWeek => {
             let (mon, sun) = week_bounds(today);
@@ -70,8 +82,29 @@ mod tests {
     #[test]
     fn today_returns_single_day() {
         let today = d(2026, 4, 12);
-        let got = compute_range(RangeKind::Single(today), today).unwrap();
+        let got = compute_range(RangeKind::Today, today).unwrap();
         assert_eq!(got, (today, today));
+    }
+
+    #[test]
+    fn yesterday_returns_prior_day() {
+        let today = d(2026, 4, 12);
+        let got = compute_range(RangeKind::Yesterday, today).unwrap();
+        assert_eq!(got, (d(2026, 4, 11), d(2026, 4, 11)));
+    }
+
+    #[test]
+    fn tomorrow_returns_next_day() {
+        let today = d(2026, 4, 12);
+        let got = compute_range(RangeKind::Tomorrow, today).unwrap();
+        assert_eq!(got, (d(2026, 4, 13), d(2026, 4, 13)));
+    }
+
+    #[test]
+    fn date_returns_given_day() {
+        let today = d(2026, 4, 12);
+        let got = compute_range(RangeKind::Date(d(2026, 7, 1)), today).unwrap();
+        assert_eq!(got, (d(2026, 7, 1), d(2026, 7, 1)));
     }
 
     #[test]

@@ -10,6 +10,25 @@ use clap::{Parser, Subcommand};
 use range::RangeKind;
 use std::path::PathBuf;
 
+impl Commands {
+    fn range_kind(&self) -> Option<RangeKind> {
+        Some(match self {
+            Commands::Today => RangeKind::Today,
+            Commands::Yesterday => RangeKind::Yesterday,
+            Commands::Tomorrow => RangeKind::Tomorrow,
+            Commands::Date { date } => RangeKind::Date(*date),
+            Commands::ThisWeek => RangeKind::ThisWeek,
+            Commands::NextWeek => RangeKind::NextWeek,
+            Commands::LastWeek => RangeKind::LastWeek,
+            Commands::ThisMonth => RangeKind::ThisMonth,
+            Commands::NextMonth => RangeKind::NextMonth,
+            Commands::LastMonth => RangeKind::LastMonth,
+            Commands::Days { n } => RangeKind::Days(*n),
+            Commands::Pull => return None,
+        })
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "icaru", about = "iCal calendar viewer/syncer")]
 struct Cli {
@@ -61,26 +80,11 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let command = cli.command.unwrap_or(Commands::Today);
 
-    if let Commands::Pull = command {
-        let data_dir = data_dir(&cli.dir)?;
-        let cfg = config::load_config(&data_dir)?;
-        let fetcher = pull::UreqFetcher;
-        let mut synced = 0;
-        for cal in &cfg.cals {
-            if let Some(url) = &cal.url {
-                let dest = data_dir.join(&cal.file);
-                println!("syncing: {} → {}", cal.name, dest.display());
-                pull::pull_calendar(&fetcher, url, &dest)
-                    .with_context(|| format!("failed to sync {}", cal.name))?;
-                synced += 1;
-            }
-        }
-        println!("synced {} calendar(s)", synced);
-        return Ok(());
-    }
+    let Some(kind) = command.range_kind() else {
+        return run_pull(&cli.dir);
+    };
 
     let today = chrono::Local::now().date_naive();
-    let kind = command_to_range_kind(&command, today);
     let (from, to) = range::compute_range(kind, today)?;
 
     let data_dir = data_dir(&cli.dir)?;
@@ -112,21 +116,22 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn command_to_range_kind(command: &Commands, today: NaiveDate) -> RangeKind {
-    match command {
-        Commands::Today => RangeKind::Single(today),
-        Commands::Yesterday => RangeKind::Single(today - chrono::Duration::days(1)),
-        Commands::Tomorrow => RangeKind::Single(today + chrono::Duration::days(1)),
-        Commands::Date { date } => RangeKind::Single(*date),
-        Commands::ThisWeek => RangeKind::ThisWeek,
-        Commands::NextWeek => RangeKind::NextWeek,
-        Commands::LastWeek => RangeKind::LastWeek,
-        Commands::ThisMonth => RangeKind::ThisMonth,
-        Commands::NextMonth => RangeKind::NextMonth,
-        Commands::LastMonth => RangeKind::LastMonth,
-        Commands::Days { n } => RangeKind::Days(*n),
-        Commands::Pull => unreachable!("Pull handled earlier"),
+fn run_pull(dir: &Option<PathBuf>) -> Result<()> {
+    let data_dir = data_dir(dir)?;
+    let cfg = config::load_config(&data_dir)?;
+    let fetcher = pull::UreqFetcher;
+    let mut synced = 0;
+    for cal in &cfg.cals {
+        if let Some(url) = &cal.url {
+            let dest = data_dir.join(&cal.file);
+            println!("syncing: {} → {}", cal.name, dest.display());
+            pull::pull_calendar(&fetcher, url, &dest)
+                .with_context(|| format!("failed to sync {}", cal.name))?;
+            synced += 1;
+        }
     }
+    println!("synced {} calendar(s)", synced);
+    Ok(())
 }
 
 fn main() {
