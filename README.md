@@ -63,31 +63,33 @@ color = "green"
 - `color` — terminal color (`red`, `green`, `blue`, `yellow`, `magenta`, `cyan`, `white`)
 - `url` — remote iCal URL (optional; required for `pull` subcommand)
 
-### Command Line Options
-
-- `-d, --dir <PATH>`: Data directory (default: `~/.icaru/`)
-
 ## Usage
 
 ```bash
-# Show today's events
+# Show today's events (default)
 icaru
 
-# Show this week's events (Monday–Sunday)
-icaru --week
-
-# Show this month's events
-icaru --month
-
-# Show events for the next 7 days
-icaru --days 7
+# Other ranges
+icaru this-week
+icaru next-month
+icaru days 7
+icaru date 2026-04-20
 
 # Sync calendars from remote URLs
 icaru pull
-
-# Use a custom data directory
-icaru --dir /path/to/dir
 ```
+
+Example output:
+
+```
+2026-04-13 (Mon)
+  09:00-10:00   [Work]  Weekly MTG
+  12:30         [Work]  Lunch with team
+2026-04-14 (Tue)
+  All day       [Personal]  Dentist
+```
+
+See `icaru -h` for the full list of subcommands and options.
 
 ## Development
 
